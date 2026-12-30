@@ -1,0 +1,23 @@
+{
+  "title": "Rigorous Computer-Assisted Proofs of 2D Incompressible MHD Spectral Instability, Resistive Tearing Modes, and Forced Hypodissipative Leray-Hopf Non-Uniqueness",
+  "upload_type": "dataset",
+  "description": "Computer-assisted proofs, exact rational/Arb certificates, standalone python-flint verifiers, analytical PDE proofs, and Lean 4.37.1 structural formalization for 2D incompressible magnetohydrodynamics on R^2 and the unit disk. Includes 14 whole-plane ideal MHD eigenpair certificates covering 12 distinct unstable eigenpairs (11 magnetized, including 10 sampled beta values along the Howard-Gupta stabilization branch), 4 finite-dissipation disk MHD eigenpair enclosures at nu = eta = 1e-3 (stress-free and no-slip shear and purely magnetic tearing modes), 9 exact dyadic variational tearing trial-pair certificates establishing instability for nu*eta <= 4e-5 on the Bessel equilibrium, a self-contained proof of forced 2D hypodissipative MHD Leray-Hopf non-uniqueness for gamma in (1/2, 1), and 13 kernel-checked Lean 4.37.1 structural algebraic lemmas.",
+  "creators": [
+    {
+      "name": "Lyle, Wayde",
+      "affiliation": "Independent (Isle of Man)",
+      "orcid": "0009-0002-3379-4540"
+    }
+  ],
+  "license": "MIT",
+  "version": "v1.0.0",
+  "keywords": [
+    "magnetohydrodynamics",
+    "spectral instability",
+    "resistive tearing",
+    "Leray-Hopf non-uniqueness",
+    "computer-assisted proof",
+    "python-flint",
+    "Lean 4"
+  ]
+}

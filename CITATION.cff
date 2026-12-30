@@ -1,0 +1,21 @@
+cff-version: 1.2.0
+message: "If you use these proofs, verifiers, or certificate archives, please cite this work as below."
+title: "Rigorous Computer-Assisted Proofs of 2D Incompressible MHD Spectral Instability, Resistive Tearing Modes, and Forced Hypodissipative Leray-Hopf Non-Uniqueness"
+type: software
+authors:
+  - family-names: "Lyle"
+    given-names: "Wayde"
+    affiliation: "Independent (Isle of Man)"
+    orcid: "https://orcid.org/0009-0002-3379-4540"
+license: "MIT"
+version: "1.0.0"
+date-released: "2026-12-30"
+repository-code: "https://github.com/waydelyle/mhd-2d-spectral-instability-tearing-cap"
+keywords:
+  - magnetohydrodynamics
+  - spectral instability
+  - resistive tearing
+  - Leray-Hopf non-uniqueness
+  - computer-assisted proof
+  - python-flint
+  - Lean 4
