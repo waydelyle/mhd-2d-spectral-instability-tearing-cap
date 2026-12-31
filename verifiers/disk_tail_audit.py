@@ -1,12 +1,21 @@
 #!/usr/bin/env python3
 """Independent fmpq verification of every disk inverse column G(T_n) and tail bound through degree 500."""
+
+from __future__ import annotations
+
 import sys
 from math import prod
 from pathlib import Path
 
-sys.path.insert(0, str(Path(__file__).resolve().parent))
-from disk_mhd_verifier import G, unit, tail, ctx, arb, require
+sys.dont_write_bytecode = True
+
+_VERIFIERS_DIR = Path(__file__).resolve().parent
+if str(_VERIFIERS_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFIERS_DIR))
+
+from disk_mhd_verifier import G, arb, ctx, require, tail, unit
 from flint import fmpq as Q
+from verify_all import REPO_ROOT, _require, load_repo_snapshot, validate_release_integrity
 
 ctx.dps = 80
 
@@ -20,6 +29,7 @@ def deriv(a):
 
 
 def verify_mode(m):
+    _require(type(m) is int and 2 <= m <= 32, "invalid m")
     rows = []
     b = m + 1
     weights = [Q(1), Q(11, 10), Q(3, 2)]
@@ -79,7 +89,58 @@ def verify_mode(m):
     )
 
 
-if __name__ == "__main__":
+def selftest(repo_root: Path = REPO_ROOT) -> int:
+    res = verify_mode(2)
+    _require(res["violations"] == 0 and res["identities"] == 501, "tail audit baseline failed")
+
+    for bad_m in (1, True, 2.5, "2"):
+        rejected = False
+        try:
+            verify_mode(bad_m)
+        except ValueError:
+            rejected = True
+        _require(rejected, f"invalid mode {bad_m!r} not rejected")
+
+    snapshot = load_repo_snapshot(repo_root)
+    validate_release_integrity(snapshot)
+    print("DISK_TAIL_AUDIT SELFTEST PASS")
+    return 0
+
+
+def _parse_cli(argv: list[str]) -> tuple[Path, bool]:
+    repo_root = REPO_ROOT
+    do_selftest = False
+    i = 0
+    while i < len(argv):
+        if argv[i] == "--selftest":
+            do_selftest = True
+            i += 1
+        elif argv[i] == "--repo-root":
+            _require(i + 1 < len(argv), "--repo-root requires a path")
+            repo_root = Path(argv[i + 1])
+            i += 2
+        else:
+            raise ValueError(f"Unknown argument: {argv[i]}")
+    return repo_root, do_selftest
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = sys.argv[1:] if argv is None else argv
+    repo_root, do_selftest = _parse_cli(args)
+    if do_selftest:
+        return selftest(repo_root)
+
+    snapshot = load_repo_snapshot(repo_root)
     results = [verify_mode(m) for m in (2, 3)]
     for res in results:
-        print(res)
+        print(res, flush=True)
+    validate_release_integrity(snapshot)
+    return 0
+
+
+if __name__ == "__main__":
+    try:
+        sys.exit(main())
+    except Exception as exc:
+        print(f"DISK_TAIL_AUDIT FAILED: {exc}", file=sys.stderr)
+        sys.exit(1)

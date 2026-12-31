@@ -25,22 +25,41 @@ infinities, duplicate keys, interval literals and undeclared options fail.
 
 from __future__ import annotations
 
-import json
 import re
 import sys
+from copy import deepcopy
 from decimal import Decimal
 from fractions import Fraction
+from pathlib import Path
 from typing import Dict, List, Tuple
 
+sys.dont_write_bytecode = True
+
+_VERIFIERS_DIR = Path(__file__).resolve().parent
+if str(_VERIFIERS_DIR) not in sys.path:
+    sys.path.insert(0, str(_VERIFIERS_DIR))
+
 import flint
-from flint import arb, acb, acb_mat, acb_poly, fmpq
+from flint import acb, acb_mat, acb_poly, arb, fmpq
+
+from verify_all import (
+    REPO_ROOT,
+    _require,
+    dumps_strict_json,
+    load_strict_json_file,
+    loads_strict_json,
+)
+
+_ASCII_RATIONAL_RE = re.compile(
+    r"[+-]?(?:[0-9]+/[0-9]+|(?:[0-9]+(?:\.[0-9]*)?|\.[0-9]+)(?:[eE][+-]?[0-9]+)?)",
+    flags=re.ASCII,
+)
 
 
 def rational(x):
     if type(x) is int or (type(x) is Decimal and x.is_finite()):
         return Fraction(x)
-    if type(x) is str and re.fullmatch(
-            r"[+-]?(?:[0-9]+/[0-9]+|(?:[0-9]+(?:[.][0-9]*)?|[.][0-9]+)(?:[eE][+-]?[0-9]+)?)", x):
+    if type(x) is str and _ASCII_RATIONAL_RE.fullmatch(x):
         return Fraction(x)
     if type(x) is list and len(x) == 2 and all(type(t) is int for t in x):
         return Fraction(*x)
@@ -62,16 +81,13 @@ def _acb_from_val(x):
 
 
 def vector(a):
-    if type(a) is not list or not a:
-        raise ValueError("Expected a nonempty coefficient array")
+    _require(type(a) is list and len(a) > 0, "Expected a nonempty coefficient array")
     return [_acb_from_val(x) for x in a]
 
 
 def profile(a, basis, name):
-    if basis not in ("monomial", "chebyshev_T"):
-        raise ValueError("Unknown profile basis")
-    if type(a) is not list or not a:
-        raise ValueError("Expected a nonempty profile")
+    _require(basis in ("monomial", "chebyshev_T"), "Unknown profile basis")
+    _require(type(a) is list and len(a) > 0, "Expected a nonempty profile")
     q = []
     for z in a:
         if type(z) is dict and set(z) == {"re", "im"} and not rational(z["im"]):
@@ -85,11 +101,9 @@ def profile(a, basis, name):
 
 
 def endpoint(x, upper):
-    if not x.is_finite():
-        raise ValueError("Nonfinite ball")
+    _require(x.is_finite(), "Nonfinite ball")
     t = x.upper() if upper else x.lower()
-    if not t.is_exact() or not t.is_finite():
-        raise ValueError("Invalid dyadic endpoint")
+    _require(t.is_exact() and t.is_finite(), "Invalid dyadic endpoint")
     return t
 
 
@@ -120,8 +134,7 @@ def lower_norm(v, nu):
 
 
 def check_mode(m):
-    if not (isinstance(m, int) and not isinstance(m, bool) and m >= 2):
-        raise ValueError("Angular harmonic m must be an integer >= 2")
+    _require(type(m) is int and m >= 2, "Angular harmonic m must be an integer >= 2")
 
 
 class ChebyshevOperatorEngine:
@@ -156,7 +169,7 @@ class ChebyshevOperatorEngine:
         def multiply(g):
             p = fixed * lift(g)
             d = len(f) + len(g) - 2
-            return [p[d]] + [2 * p[d+k] for k in range(1, d+1)]
+            return [p[d]] + [2 * p[d + k] for k in range(1, d + 1)]
         return multiply
 
     def add(self, f: List[acb], g: List[acb]) -> List[acb]:
@@ -270,8 +283,8 @@ class ChebyshevOperatorEngine:
     def lower_tail(self, N, nu):
         m = self.m
         a = arb(N)
-        pref = (a**2 / 6 + a / 4) / ((N-2)**2 * (N-1)**2)
-        return up(pref * (2*(2*m+1) / nu**2 + 2*m*(2*m+1) / nu**3))
+        pref = (a**2 / 6 + a / 4) / ((N - 2) ** 2 * (N - 1) ** 2)
+        return up(pref * (2 * (2 * m + 1) / nu**2 + 2 * m * (2 * m + 1) / nu**3))
 
     def T_tail_bound(self, N: int, nu: arb) -> arb:
         """Bound ||T_m pi_{>=N}|| for m >= 2, nu >= 1 via fourth-power telescoping."""
@@ -361,9 +374,9 @@ def _compute_poly_inv_bar(W, M):
     for k in range(M):
         for j, w in enumerate(W):
             if j + k < M:
-                matrix[j+k, k] += w / 2
-            if abs(j-k) < M:
-                matrix[abs(j-k), k] += w / 2
+                matrix[j + k, k] += w / 2
+            if abs(j - k) < M:
+                matrix[abs(j - k), k] += w / 2
     rhs = acb_mat(M, 1)
     rhs[0, 0] = 1
     return matrix.solve(rhs).mid().entries()
@@ -386,17 +399,17 @@ def _certify_elsasser_inverse(
 
 
 def _verify(cert):
-    allowed = set(("mode dps m nu c_bar v_bar ell alpha_c profile_basis omega_poly "
-                   "b_poly M_inv s_plus_bar s_minus_bar r_0 require_magnetic").split())
-    if type(cert) is not dict or set(cert) - allowed:
-        raise ValueError("Unexpected certificate key or type")
-    if cert.get("mode", "ideal_mhd_hg") != "ideal_mhd_hg":
-        raise ValueError("Unsupported certificate mode")
-    if type(cert.get("require_magnetic", False)) is not bool:
-        raise ValueError("require_magnetic must be boolean")
+    allowed = set(
+        (
+            "mode dps m nu c_bar v_bar ell alpha_c profile_basis omega_poly "
+            "b_poly M_inv s_plus_bar s_minus_bar r_0 require_magnetic"
+        ).split()
+    )
+    _require(type(cert) is dict and not (set(cert) - allowed), "Unexpected certificate key or type")
+    _require(cert.get("mode", "ideal_mhd_hg") == "ideal_mhd_hg", "Unsupported certificate mode")
+    _require(type(cert.get("require_magnetic", False)) is bool, "require_magnetic must be boolean")
     dps = cert.get("dps", 50)
-    if type(dps) is not int or dps < 30:
-        raise ValueError("Working precision dps must be an integer >= 30")
+    _require(type(dps) is int and dps >= 30, "Working precision dps must be an integer >= 30")
     flint.ctx.dps = dps
     m = cert["m"]
     check_mode(m)
@@ -404,35 +417,28 @@ def _verify(cert):
     om_raw = profile(cert["omega_poly"], basis, "Omega")
     bp_raw = profile(cert["b_poly"], basis, "B")
     nu = _arb_from_val(cert["nu"])
-    if not (lo(nu) >= 1):
-        raise ValueError(f"Banach algebra weight nu must satisfy nu >= 1, got {nu}")
+    _require(bool(lo(nu) >= 1), f"Banach algebra weight nu must satisfy nu >= 1, got {nu}")
 
     c_bar = _acb_from_val(cert["c_bar"])
     v_bar = vector(cert["v_bar"])
     N = len(v_bar)
-    if N < 4:
-        raise ValueError("Truncation dimension N must be >= 4.")
+    _require(N >= 4, "Truncation dimension N must be >= 4.")
 
     if "ell" in cert:
         ell = vector(cert["ell"])
-        if len(ell) != N:
-            raise ValueError("Normalization vector ell must have length N.")
+        _require(len(ell) == N, "Normalization vector ell must have length N.")
     else:
         ell = [acb(1)] + [acb(0)] * (N - 1)
 
     alpha_c = _arb_from_val(cert.get("alpha_c", "1"))
-    if not (lo(alpha_c) > 0):
-        raise ValueError("Scaling weight alpha_c must be > 0.")
+    _require(bool(lo(alpha_c) > 0), "Scaling weight alpha_c must be > 0.")
 
     M_inv = cert.get("M_inv", max(N + 20, 4 * max(len(om_raw), len(bp_raw)) + 40))
-    if type(M_inv) is not int or M_inv < 1:
-        raise ValueError("M_inv must be a positive integer")
+    _require(type(M_inv) is int and M_inv >= 1, "M_inv must be a positive integer")
     r_0 = _arb_from_val(cert["r_0"])
-    if not lo(r_0) > 0:
-        raise ValueError("r_0 must be strictly positive")
+    _require(bool(lo(r_0) > 0), "r_0 must be strictly positive")
     eng = ChebyshevOperatorEngine(m)
-    Om, Bp = (eng.monomials_to_T(om_raw), eng.monomials_to_T(bp_raw)) if (
-        basis == "monomial") else (om_raw, bp_raw)
+    Om, Bp = (eng.monomials_to_T(om_raw), eng.monomials_to_T(bp_raw)) if (basis == "monomial") else (om_raw, bp_raw)
 
     # Step 1: Exact Elsasser factors W_+/- = Omega +/- B - c_bar
     Wp = eng.sub(eng.add(Om, Bp), [c_bar])
@@ -601,7 +607,9 @@ def _verify(cert):
         return {
             "verdict": "REJECTED",
             "reason": f"Elsasser Neumann ball failed at r_0: rho_+={rho_p}, rho_-={rho_m}.",
-            "Y0": str(Y0), "Z0": str(Z0), "Z1": str(Z1),
+            "Y0": str(Y0),
+            "Z0": str(Z0),
+            "Z1": str(Z1),
         }
 
     sp_r = up(sp0 / lo(arb(1) - rho_p))
@@ -632,7 +640,21 @@ def _verify(cert):
 
     finite_ok = all(
         x.is_finite()
-        for x in (delta_p, delta_m, rho_p, rho_m, Y0, Z0, Z1, Z2_r, kappa, p_r0, re_lam_lower, v_norm_lower, Bu_norm_lower)
+        for x in (
+            delta_p,
+            delta_m,
+            rho_p,
+            rho_m,
+            Y0,
+            Z0,
+            Z1,
+            Z2_r,
+            kappa,
+            p_r0,
+            re_lam_lower,
+            v_norm_lower,
+            Bu_norm_lower,
+        )
     )
     checks = {
         "finite_energy_double_zeros": True,
@@ -650,21 +672,40 @@ def _verify(cert):
         checks["magnetic_component_nontrivial"] = bool(Bu_norm_lower > arb(0))
 
     passed = all(checks.values())
-    endpoints = dict(delta_p=delta_p, delta_m=delta_m, rho_p=rho_p, rho_m=rho_m,
-                     Y0=Y0, Z0=Z0, Z1=Z1, Z1_tail_to_tail=tail_to_tail,
-                     Z1_tail_to_fin_c=tail_to_fin_c_out, Z1_tail_to_fin_v=tail_to_fin_v_out,
-                     Z2_r0=Z2_r, r_c=r_c, r_v=r_v, kappa=kappa, p_r0=p_r0,
-                     v_norm_lower=v_norm_lower, Bu_norm_lower=Bu_norm_lower,
-                     Re_lambda_lower=re_lam_lower, Re_lambda_upper=up(m*(c_bar.imag+r_c)),
-                     norm_R_bar=eng.norm_nu(R_bar, nu), w_bar_tail=w_bar_tail)
-    if not all(t.is_exact() and t.is_finite() for t in endpoints.values()):
-        raise ValueError("Invalid output endpoint")
+    endpoints = dict(
+        delta_p=delta_p,
+        delta_m=delta_m,
+        rho_p=rho_p,
+        rho_m=rho_m,
+        Y0=Y0,
+        Z0=Z0,
+        Z1=Z1,
+        Z1_tail_to_tail=tail_to_tail,
+        Z1_tail_to_fin_c=tail_to_fin_c_out,
+        Z1_tail_to_fin_v=tail_to_fin_v_out,
+        Z2_r0=Z2_r,
+        r_c=r_c,
+        r_v=r_v,
+        kappa=kappa,
+        p_r0=p_r0,
+        v_norm_lower=v_norm_lower,
+        Bu_norm_lower=Bu_norm_lower,
+        Re_lambda_lower=re_lam_lower,
+        Re_lambda_upper=up(m * (c_bar.imag + r_c)),
+        norm_R_bar=eng.norm_nu(R_bar, nu),
+        w_bar_tail=w_bar_tail,
+    )
+    _require(all(t.is_exact() and t.is_finite() for t in endpoints.values()), "Invalid output endpoint")
     return {
         "verdict": "VERIFIED_PASS" if passed else "REJECTED",
-        "mode": "ideal_mhd_hg", "m": m, "N": N, "nu": str(nu), "dps": dps,
+        "mode": "ideal_mhd_hg",
+        "m": m,
+        "N": N,
+        "nu": str(nu),
+        "dps": dps,
         "checks": checks,
-        "bounds": {"r_0": str(r_0), **{k: str(t) for k,t in endpoints.items()}},
-        "exact_endpoints": {k: str(t.fmpq()) for k,t in endpoints.items()},
+        "bounds": {"r_0": str(r_0), **{k: str(t) for k, t in endpoints.items()}},
+        "exact_endpoints": {k: str(t.fmpq()) for k, t in endpoints.items()},
         "certified_eigenvalue": {
             "c_re": str(c_bar.real),
             "c_im": str(c_bar.imag),
@@ -687,33 +728,49 @@ def verify_ideal_mhd_hg(cert):
         flint.ctx.prec = old_prec
 
 
-def unique_object(pairs):
-    obj = dict(pairs)
-    if len(obj) != len(pairs):
-        raise ValueError("Duplicate JSON key")
-    return obj
-
-
-def reject_constant(x):
-    raise ValueError(f"Nonfinite JSON number {x}")
-
-
-def verify_certificate_file(path):
+def verify_certificate_bytes(raw: bytes, label: str = "<bytes>", *, require_trailing_lf: bool = False):
     try:
-        with open(path, encoding="utf-8") as f:
-            cert = json.load(f, parse_float=Decimal, parse_constant=reject_constant,
-                             object_pairs_hook=unique_object)
+        cert = loads_strict_json(raw, label, float_mode="decimal", require_trailing_lf=require_trailing_lf)
         return verify_ideal_mhd_hg(cert)
     except (OSError, ValueError) as exc:
         return {"verdict": "REJECTED", "reason": str(exc)}
 
 
+def verify_certificate_file(path):
+    try:
+        cert = load_strict_json_file(Path(path), float_mode="decimal", require_trailing_lf=False)
+        return verify_ideal_mhd_hg(cert)
+    except (OSError, ValueError) as exc:
+        return {"verdict": "REJECTED", "reason": str(exc)}
+
+
+def selftest() -> int:
+    base_path = REPO_ROOT / "certs" / "plane" / "pc2_mhd_beta010.json"
+    base = load_strict_json_file(base_path, float_mode="decimal", require_trailing_lf=False)
+    _require(verify_ideal_mhd_hg(deepcopy(base))["verdict"] == "VERIFIED_PASS", "plane baseline failed")
+
+    bad_mode = deepcopy(base)
+    bad_mode["m"] = True
+    _require(verify_ideal_mhd_hg(bad_mode)["verdict"] == "REJECTED", "bool mode not rejected")
+
+    bad_tail = deepcopy(base)
+    bad_tail["v_bar"][-1] = {"re": "1e-4", "im": "0"}
+    _require(verify_ideal_mhd_hg(bad_tail)["verdict"] == "REJECTED", "corrupt tail not rejected")
+
+    _require(verify_certificate_bytes(b'\xef\xbb\xbf{"m":2}\n')["verdict"] == "REJECTED", "BOM not rejected")
+    _require(verify_certificate_bytes(b'{"m":2,"m":2}\n')["verdict"] == "REJECTED", "duplicate key not rejected")
+    print("PLANE_MHD_VERIFIER SELFTEST PASS")
+    return 0
+
+
 def main() -> None:
-    if len(sys.argv) < 2:
-        print("Usage: plane_mhd_verifier.py <certificate.json>", file=sys.stderr)
+    if sys.argv[1:] == ["--selftest"]:
+        sys.exit(selftest())
+    if len(sys.argv) != 2:
+        print("Usage: plane_mhd_verifier.py <certificate.json> | --selftest", file=sys.stderr)
         sys.exit(2)
     res = verify_certificate_file(sys.argv[1])
-    print(json.dumps(res, indent=2))
+    print(dumps_strict_json(res, indent=2))
     sys.exit(0 if res.get("verdict") == "VERIFIED_PASS" else 1)
 
 
